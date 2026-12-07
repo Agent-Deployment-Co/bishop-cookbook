@@ -17,7 +17,7 @@ plugins/<plugin>/
 
 - **Both marketplaces list every plugin**, under the same marketplace name, since an agent enables a plugin as `<plugin>@bishop-cookbook` in either harness.
 - **Both manifests are the same file.** Keep them to fields both harnesses accept: `name`, `version`, `description`, `author`, and `repository`. Both find `skills/` without a `skills` field.
-- **Bump `version` in both manifests whenever a plugin changes.** Codex keeps one cached copy per plugin and replaces it only when the version changes, so an agent pinned to a new commit keeps the old copy otherwise.
+- **Bump `version` in both manifests whenever a plugin changes.** Both harnesses cache a plugin by its version, so an agent that follows `main` gets a change only when the version moves. Codex keeps one cached copy per plugin and replaces it only when the version changes, so even an agent pinned to a new commit keeps the old copy otherwise.
 - `test/manifests.test.ts` fails when any of this drifts.
 
 ## Writing a skill
