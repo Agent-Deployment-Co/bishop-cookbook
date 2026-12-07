@@ -416,6 +416,34 @@ describe('who taught it', () => {
     expect(existsSync(join(a.dir, 'billing.md'))).toBe(false)
   })
 
+  it('asks who taught it when a schedule sent the turn', async () => {
+    const { hosts } = await setup()
+    const [a] = hosts as [Host]
+    const state = await stateDir({
+      ...ONE_SENDER,
+      BISHOP_TURN_PRINCIPAL_ID__0: 'p_0',
+      BISHOP_TURN_PRINCIPAL_HANDLE__0: 'bishop',
+      BISHOP_TURN_PRINCIPAL_KIND__0: 'system',
+    })
+
+    const result = await memory(a, state, ['save', 'billing', 'new', 'x'], topic('Billing', 'x'))
+
+    expect(result.code).toBe(2)
+    expect(result.stderr).toContain('from a schedule')
+    expect(existsSync(join(a.dir, 'billing.md'))).toBe(false)
+  })
+
+  it('asks who taught it when the turn file names no sender', async () => {
+    const { hosts } = await setup()
+    const [a] = hosts as [Host]
+    const state = await stateDir({ BISHOP_TURN_ID: 'trn_abc' })
+
+    const result = await memory(a, state, ['save', 'billing', 'new', 'x'], topic('Billing', 'x'))
+
+    expect(result.code).toBe(2)
+    expect(result.stderr).toContain("doesn't name who sent")
+  })
+
   it('asks who taught it when there is no turn file', async () => {
     const { hosts } = await setup()
     const [a] = hosts as [Host]

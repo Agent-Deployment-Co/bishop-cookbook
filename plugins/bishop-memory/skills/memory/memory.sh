@@ -150,16 +150,20 @@ turn_var() {
   printf '%s' "${line//"'\\''"/"'"}"
 }
 
-# Sets the commit trailers. A turn can answer several people, and the file
-# can't say which of them taught the fact, so the caller has to.
+# Sets the commit trailers. The sender is the teacher only when there is
+# exactly one and it isn't Bishop itself, which sends a scheduled turn.
 trailers() {
-  local by=$1 turn
+  local by=$1 turn count
   if [ -z "$by" ]; then
     [ -n "$turn_file" ] || die 'say who taught you: there is no Bishop turn file to read it from' 2
-    [ "$(turn_var BISHOP_TURN_PRINCIPAL_COUNT)" = 1 ] ||
+    count=$(turn_var BISHOP_TURN_PRINCIPAL_COUNT)
+    if [ -n "$count" ] && [ "$count" -gt 1 ] 2>/dev/null; then
       die 'several people sent this turn; say which of them taught you' 2
+    fi
     by=$(turn_var BISHOP_TURN_PRINCIPAL_HANDLE__0)
-    [ -n "$by" ] || die "say who taught you: the turn file doesn't name who sent this turn" 2
+    [ "$count" = 1 ] && [ -n "$by" ] || die "say who taught you: the turn file doesn't name who sent this turn" 2
+    [ "$(turn_var BISHOP_TURN_PRINCIPAL_KIND__0)" != system ] ||
+      die 'say who taught you: this turn came from a schedule, not a person' 2
   fi
   trailer_args=(--trailer "Taught-by: $by")
   turn=$(turn_var BISHOP_TURN_ID)
