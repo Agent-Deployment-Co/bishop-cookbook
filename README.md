@@ -9,9 +9,47 @@ Plugins for agents running under [Bishop](https://bishop.agentdeployment.co). Th
 
 ## Adding a plugin to an agent
 
-Declare the plugin in the agent's repository, pinned to a commit of this one, and commit the change. Bishop installs it on the first turn of each new thread. [Harness configuration](https://bishop.agentdeployment.co/running/harness) covers how Bishop applies the agent's settings and plugins.
+Declare the plugin in the agent's repository and commit the change. Bishop installs the plugins an agent's committed settings declare on the first turn of each new thread, under both harnesses, with nothing to run or trust on the host first. [Harness configuration](https://bishop.agentdeployment.co/running/harness) covers the details.
+
+An agent either follows this repository's `main` branch or pins a commit of it. Following `main` means a plugin change reaches the agent without a commit to the agent's repository. Pinning means each update is a commit there, so whoever owns the agent reviews it first. An agent that runs under both harnesses declares the plugin in both files, the same way in each.
+
+### Following main
 
 For Claude, in `.claude/settings.json`:
+
+```json
+{
+  "extraKnownMarketplaces": {
+    "bishop-cookbook": {
+      "source": { "source": "github", "repo": "Agent-Deployment-Co/bishop-cookbook" },
+      "autoUpdate": true
+    }
+  },
+  "enabledPlugins": { "bishop-memory@bishop-cookbook": true }
+}
+```
+
+Bishop refreshes a marketplace marked `autoUpdate` before a new thread's first turn, at most once an hour. Without `autoUpdate`, the host keeps the first copy it fetched.
+
+For Codex, in `.codex/config.toml`:
+
+```toml
+[marketplaces.bishop-cookbook]
+source_type = "git"
+source = "https://github.com/Agent-Deployment-Co/bishop-cookbook.git"
+ref = "main"
+
+[plugins."bishop-memory@bishop-cookbook"]
+enabled = true
+```
+
+Bishop fetches a Codex marketplace once per process, so a change reaches new threads after Bishop restarts.
+
+Under either harness, a change arrives only when the plugin's `version` changes, and threads already running keep the copy they started with.
+
+### Pinning a commit
+
+For Claude, declare the plugin in an inline marketplace with the commit as its `sha`:
 
 ```json
 {
@@ -38,19 +76,13 @@ For Claude, in `.claude/settings.json`:
 }
 ```
 
-For Codex, in `.codex/config.toml`:
+For Codex, set `ref` in the declaration above to the commit instead of `main`.
 
-```toml
-[marketplaces.bishop-cookbook]
-source_type = "git"
-source = "https://github.com/Agent-Deployment-Co/bishop-cookbook.git"
-ref = "<commit>"
+To update a pinned plugin, change the commit. A changed pin installs on the next new thread. Codex keeps one cached copy of each plugin and replaces it only when the plugin's `version` changes, even when the pin moves.
 
-[plugins."bishop-memory@bishop-cookbook"]
-enabled = true
-```
+### Removing a plugin
 
-An agent that runs under both harnesses declares it in both files. To update a plugin, change the commit. To remove one, delete its entries.
+Delete its entries from both files.
 
 An agent that copied memory from an earlier version of this repository has it in `.agents/skills/bishop-memory` and `.claude/skills/bishop-memory`. Delete both when adding the plugin, or the agent loads it twice.
 
