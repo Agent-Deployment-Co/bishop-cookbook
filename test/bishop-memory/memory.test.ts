@@ -324,6 +324,117 @@ describe('undo', () => {
   })
 })
 
+describe('who taught it', () => {
+  /** A thread's state directory holding a turn file with these variables, written as Bishop writes them. */
+  async function stateDir(vars: Record<string, string>): Promise<string> {
+    const dir = await tempDir('cookbook-state-')
+    const lines = Object.entries(vars).map(
+      ([name, value]) => `${name}='${value.replaceAll("'", "'\\''")}'\n`,
+    )
+    await writeFile(join(dir, 'turn.env'), lines.join(''))
+    return dir
+  }
+
+  const ONE_SENDER = {
+    BISHOP_THREAD_ID: 't_1',
+    BISHOP_TURN_ID: 'trn_abc',
+    BISHOP_TURN_PRINCIPAL_COUNT: '1',
+    BISHOP_TURN_PRINCIPAL_ID__0: 'p_1',
+    BISHOP_TURN_PRINCIPAL_HANDLE__0: "dana.o'neil",
+    BISHOP_TURN_PRINCIPAL_NAME__0: "Dana O'Neil",
+  }
+
+  /** Runs memory.sh against a checkout with BISHOP_THREAD_STATE_DIR set. */
+  const memory = (h: Host, state: string, args: string[], input?: string) =>
+    runScript('bishop-memory', 'memory', 'memory.sh', args, {
+      env: { AGENT_MEMORY_HOME: h.dir, BISHOP_THREAD_STATE_DIR: state },
+      ...(input === undefined ? {} : { input }),
+    })
+
+  const lastTrailers = (dir: string) => git(dir, 'log', '-1', '--format=%(trailers:only)')
+
+  it("takes the sender's handle and the turn id from the turn file", async () => {
+    const { remote, hosts } = await setup()
+    const [a] = hosts as [Host]
+    const state = await stateDir(ONE_SENDER)
+
+    const result = await memory(
+      a,
+      state,
+      ['save', 'billing', 'new', 'Invoices go to finance@'],
+      topic('Billing', 'finance@'),
+    )
+
+    expect(result.code).toBe(0)
+    expect(await git(remote, 'log', '-1', '--format=%(trailers:only)', BRANCH)).toBe(
+      "Taught-by: dana.o'neil\nBishop-Turn-Id: trn_abc",
+    )
+  })
+
+  it('keeps who the caller says taught it, and still records the turn', async () => {
+    const { hosts } = await setup()
+    const [a] = hosts as [Host]
+    const state = await stateDir(ONE_SENDER)
+
+    await memory(a, state, ['save', 'billing', 'new', 'Invoices', 'Sam'], topic('Billing', 'x'))
+
+    expect(await lastTrailers(a.dir)).toBe('Taught-by: Sam\nBishop-Turn-Id: trn_abc')
+  })
+
+  it('reads the turn file for forget and undo', async () => {
+    const { hosts } = await setup()
+    const [a] = hosts as [Host]
+    const state = await stateDir(ONE_SENDER)
+    await a.save('vendors', topic('Vendors', 'Acme'))
+
+    await memory(a, state, ['forget', 'vendors', await a.version('vendors'), 'Dropped Acme'])
+    expect(await lastTrailers(a.dir)).toBe("Taught-by: dana.o'neil\nBishop-Turn-Id: trn_abc")
+
+    const forgot = await git(a.dir, 'rev-parse', 'HEAD')
+    const undo = await memory(a, await stateDir({ ...ONE_SENDER, BISHOP_TURN_ID: 'trn_def' }), [
+      'undo',
+      forgot,
+      'Put Acme back',
+    ])
+    expect(undo.code).toBe(0)
+    expect(await lastTrailers(a.dir)).toBe("Taught-by: dana.o'neil\nBishop-Turn-Id: trn_def")
+  })
+
+  it('asks who taught it when several people sent the turn', async () => {
+    const { hosts } = await setup()
+    const [a] = hosts as [Host]
+    const state = await stateDir({
+      ...ONE_SENDER,
+      BISHOP_TURN_PRINCIPAL_COUNT: '2',
+      BISHOP_TURN_PRINCIPAL_HANDLE__1: 'sam',
+    })
+
+    const result = await memory(a, state, ['save', 'billing', 'new', 'x'], topic('Billing', 'x'))
+
+    expect(result.code).toBe(2)
+    expect(result.stderr).toContain('several people')
+    expect(existsSync(join(a.dir, 'billing.md'))).toBe(false)
+  })
+
+  it('asks who taught it when there is no turn file', async () => {
+    const { hosts } = await setup()
+    const [a] = hosts as [Host]
+
+    const result = await a.memory(['save', 'billing', 'new', 'x'], topic('Billing', 'x'))
+
+    expect(result.code).toBe(2)
+    expect(result.stderr).toContain('say who taught you')
+    expect(existsSync(join(a.dir, 'billing.md'))).toBe(false)
+  })
+
+  it('records no turn id outside Bishop', async () => {
+    const { hosts } = await setup()
+    const [a] = hosts as [Host]
+    await a.save('billing', topic('Billing', 'x'))
+    expect(await lastTrailers(a.dir)).toBe('Taught-by: Dana Lee')
+  })
+})
+
 describe('where memory lives', () => {
   /** An agent's repository whose origin is the remote, the way Bishop runs one. */
   async function agentRepo(origin: string): Promise<string> {

@@ -3,9 +3,12 @@
 #
 #   memory.sh path                                     print the checkout's directory
 #   memory.sh version <topic>                          print a topic's version, or "new"
-#   memory.sh save <topic> <version> <subject> <by>    replace a topic with stdin
-#   memory.sh forget <topic> <version> <subject> <by>  delete a topic
-#   memory.sh undo <commit> <subject> <by>             revert one earlier change
+#   memory.sh save <topic> <version> <subject> [by]    replace a topic with stdin
+#   memory.sh forget <topic> <version> <subject> [by]  delete a topic
+#   memory.sh undo <commit> <subject> [by]             revert one earlier change
+#
+# Under Bishop, <by> defaults to the handle of whoever sent the turn, read from
+# the turn file, and each commit records the turn's id.
 #
 # Exit status 3 means memory changed under the caller: read again and retry.
 set -euo pipefail
@@ -110,13 +113,13 @@ sync() {
 
 # Commits only the named path, so anything else left in the checkout stays out.
 commit() {
-  local subject=$1 by=$2 path=$3
+  local subject=$1 path=$2
   git -C "$mem" add -A -- "$path"
   if git -C "$mem" diff --cached --quiet -- "$path"; then
     echo 'memory: nothing changed'
     exit 0
   fi
-  git -C "$mem" commit --quiet -m "$subject" --trailer "Taught-by: $by" -- "$path"
+  git -C "$mem" commit --quiet -m "$subject" "${trailer_args[@]}" -- "$path"
 }
 
 # A failed push leaves the commit here, where every conversation on this
@@ -127,6 +130,40 @@ publish() {
   sync
   if out=$(git -C "$mem" push --quiet origin "HEAD:refs/heads/$branch" 2>&1); then return; fi
   printf "memory: saved on this machine but couldn't push, the next save will try again: %s\n" "$out" >&2
+}
+
+# Bishop rewrites turn.env before each turn with who the turn answers. It is
+# parsed rather than sourced so nothing in it runs.
+turn_file=
+if [ -n "${BISHOP_THREAD_STATE_DIR:-}" ] && [ -f "$BISHOP_THREAD_STATE_DIR/turn.env" ]; then
+  turn_file=$BISHOP_THREAD_STATE_DIR/turn.env
+fi
+
+# Prints a variable from the turn file, undoing the shell quoting Bishop
+# writes it with, or nothing when it is absent.
+turn_var() {
+  local line
+  [ -n "$turn_file" ] || return 0
+  line=$(grep -m1 -e "^$1='" -- "$turn_file") || return 0
+  line=${line#"$1='"}
+  line=${line%"'"}
+  printf '%s' "${line//"'\\''"/"'"}"
+}
+
+# Sets the commit trailers. A turn can answer several people, and the file
+# can't say which of them taught the fact, so the caller has to.
+trailers() {
+  local by=$1 turn
+  if [ -z "$by" ]; then
+    [ -n "$turn_file" ] || die 'say who taught you: there is no Bishop turn file to read it from' 2
+    [ "$(turn_var BISHOP_TURN_PRINCIPAL_COUNT)" = 1 ] ||
+      die 'several people sent this turn; say which of them taught you' 2
+    by=$(turn_var BISHOP_TURN_PRINCIPAL_HANDLE__0)
+    [ -n "$by" ] || die "say who taught you: the turn file doesn't name who sent this turn" 2
+  fi
+  trailer_args=(--trailer "Taught-by: $by")
+  turn=$(turn_var BISHOP_TURN_ID)
+  if [ -n "$turn" ]; then trailer_args+=(--trailer "Bishop-Turn-Id: $turn"); fi
 }
 
 check_version() {
@@ -145,32 +182,35 @@ case $cmd in
     version_of "$(topic_file "$1")"
     ;;
   save)
-    [ $# -eq 4 ] || usage
+    [ $# -eq 3 ] || [ $# -eq 4 ] || usage
     file=$(topic_file "$1")
+    trailers "${4:-}"
     content=$(cat)
     [[ $content == '# '* ]] || die 'a topic opens with a "# Heading" line' 2
     lock
     sync
     check_version "$file" "$2" "$1"
     printf '%s\n' "$content" >"$file"
-    commit "$3" "$4" "$file"
+    commit "$3" "$file"
     publish
     echo "memory: saved $1, now at version $(version_of "$file")"
     ;;
   forget)
-    [ $# -eq 4 ] || usage
+    [ $# -eq 3 ] || [ $# -eq 4 ] || usage
     file=$(topic_file "$1")
+    trailers "${4:-}"
     lock
     sync
     [ -f "$file" ] || die "there is no topic named $1" 2
     check_version "$file" "$2" "$1"
     rm -- "$file"
-    commit "$3" "$4" "$file"
+    commit "$3" "$file"
     publish
     echo "memory: forgot $1"
     ;;
   undo)
-    [ $# -eq 3 ] || usage
+    [ $# -eq 2 ] || [ $# -eq 3 ] || usage
+    trailers "${3:-}"
     lock
     sync
     git -C "$mem" rev-parse --quiet --verify "$1^{commit}" >/dev/null || die "there is no change $1" 2
@@ -178,7 +218,7 @@ case $cmd in
       git -C "$mem" revert --abort >/dev/null 2>&1 || git -C "$mem" reset --quiet --merge
       die "$1 can't be undone cleanly because what it touched has changed since; save the topic as it should be instead: $out" 3
     fi
-    git -C "$mem" commit --quiet -m "$2" --trailer "Taught-by: $3"
+    git -C "$mem" commit --quiet -m "$2" "${trailer_args[@]}"
     publish
     echo "memory: undid $1"
     ;;

@@ -27,11 +27,13 @@ export interface RunOptions {
 
 /**
  * Git reads the developer's own config unless told not to, and a hook or an
- * identity there would change what a test sees.
+ * identity there would change what a test sees. A test run by an agent under
+ * Bishop would likewise read that agent's own turn file.
  */
 const ISOLATED: Record<string, string> = {
   GIT_CONFIG_GLOBAL: '/dev/null',
   GIT_CONFIG_NOSYSTEM: '1',
+  BISHOP_THREAD_STATE_DIR: '',
 }
 
 /** Runs a command to completion. Never throws on a non-zero exit, since that is often the point. */
